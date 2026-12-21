@@ -1,4 +1,4 @@
-name: Build Luma Keyboard APK
+name: Luma Keyboard APK
 
 on:
   push:
@@ -9,43 +9,52 @@ permissions:
 
 jobs:
   build:
-    name: Build Android APK
-    runs-on: ubuntu-latest
+    name: Build Luma Keyboard
+    runs-on: ubuntu-24.04
 
     steps:
-      - name: Download project
-        uses: actions/checkout@v4
+      - name: Download source
+        uses: actions/checkout@v5
 
-      - name: Install Java 17
-        uses: actions/setup-java@v4
+      - name: Setup Java
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-          - name: Prepare Android SDK
-        run: |
-          echo "Android SDK: $ANDROID_HOME"
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          "$SDKMANAGER" --version
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Install Gradle
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Prepare Luma Keyboard
+      - name: Check Android SDK
+        run: |
+          echo "Android SDK: $ANDROID_HOME"
+          ls "$ANDROID_HOME/platforms"
+          ls "$ANDROID_HOME/build-tools"
+          if [ ! -d "$ANDROID_HOME/platforms/android-35" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35"
+          fi
+          if [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
+
+      - name: Create Android project
         run: |
           python3 <<'PY'
           from pathlib import Path
           import re
 
-          source = Path("source.md").read_text(
-              encoding="utf-8"
-          )
+          source = Path("source.md")
+
+          if not source.exists():
+              raise RuntimeError("source.md not found")
+
+          text = source.read_text(encoding="utf-8")
 
           blocks = re.findall(
               r"```(?:kotlin|xml)[ \t]*\n(.*?)```",
-              source,
+              text,
               re.DOTALL
           )
 
@@ -60,10 +69,12 @@ jobs:
               "app/src/main/java/com/luma/keyboard/LumaKeyboard.kt"
           ]
 
-          if len(blocks) != len(files):
+          print("Source blocks found:", len(blocks))
+
+          if len(blocks) != 8:
               raise RuntimeError(
-                  f"Expected 8 source blocks, found {len(blocks)}. "
-                  "Check source.md formatting."
+                  "Expected 8 code blocks in source.md, found "
+                  + str(len(blocks))
               )
 
           for filename, code in zip(files, blocks):
@@ -72,12 +83,10 @@ jobs:
                   parents=True,
                   exist_ok=True
               )
-
               path.write_text(
                   code.strip() + "\n",
                   encoding="utf-8"
               )
-
               print("Created:", filename)
 
           strings = Path(
@@ -91,33 +100,35 @@ jobs:
 
           strings.write_text(
               '<resources>'
-              '<string name="app_name">Luma Keyboard</string>'
+              '<string name="app_name">'
+              'Luma Keyboard'
+              '</string>'
               '</resources>',
               encoding="utf-8"
           )
 
           Path("gradle.properties").write_text(
               "android.useAndroidX=true\n"
-              "org.gradle.jvmargs=-Xmx2048m\n"
+              "org.gradle.jvmargs=-Xmx3072m\n"
               "kotlin.code.style=official\n",
               encoding="utf-8"
           )
 
-          print("Luma Keyboard project prepared!")
+          print("Project created successfully!")
           PY
 
-      - name: Compile Luma Keyboard
+      - name: Build APK
         run: |
-          gradle assembleDebug --no-daemon --stacktrace
+          gradle assembleDebug --no-daemon --console=plain
 
-      - name: Prepare APK
+      - name: Rename APK
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk LumaKeyboard.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: LumaKeyboard-Android
+          name: LumaKeyboard
           path: LumaKeyboard.apk
           if-no-files-found: error
           retention-days: 30
